@@ -1,0 +1,18 @@
+--- a/src/rpi/link_gpio.c
++++ b/src/rpi/link_gpio.c
+@@ -57,11 +57,13 @@
+ 	return (s->g.reg[GPLEV0] & s->dat_mask) ? 1 : 0;
+ }
+ 
++/* The clock_gettime wait takes about 3 us on a Pi Zero and the target stops
++ * answering when the clock is low for more than about 1 us: count loops. */
+ static void p_delay(void *c, unsigned ns)
+ {
+ 	(void)c;
+-	if (ns)
+-		mono_spin_ns(ns);
++	for (volatile unsigned i = 0; i < ns / 13; i++)
++		;
+ }
+ 
+ static void p_idle(void *c)

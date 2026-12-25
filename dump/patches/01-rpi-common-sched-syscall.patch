@@ -1,0 +1,19 @@
+--- a/src/rpi/rpi_common.c
++++ b/src/rpi/rpi_common.c
+@@ -1,6 +1,7 @@
+ #define _GNU_SOURCE
+ #include <errno.h>
+ #include <sched.h>
++#include <sys/syscall.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/mman.h>
+@@ -76,7 +77,7 @@
+ 		fprintf(stderr, "warning: mlockall failed: %s\n", strerror(errno));
+ 	}
+ 	struct sched_param sp = { .sched_priority = 80 };
+-	if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) {
++	if (syscall(SYS_sched_setscheduler, 0, SCHED_FIFO, &sp) != 0) {
+ 		fprintf(stderr, "warning: cannot enable SCHED_FIFO (%s); run as root for reliable clock timing\n",
+ 			strerror(errno));
+ 		return false;

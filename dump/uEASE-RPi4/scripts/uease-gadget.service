@@ -1,0 +1,17 @@
+# systemd unit: emulate a uEASE on the USB-C port at boot.
+# Adjust the backend options in ExecStart (e.g. --backend spi), then:
+#   sudo make install && sudo systemctl enable --now uease-gadget
+[Unit]
+Description=LAPIS uEASE debugger emulation (USB gadget)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/sbin/uease-gadget-setup.sh up
+ExecStart=/usr/local/bin/uease-gadget --bind /dev/ffs-uease
+ExecStopPost=/usr/local/sbin/uease-gadget-setup.sh down
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
