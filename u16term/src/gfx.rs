@@ -7,9 +7,35 @@ const INK: [u8; 3] = [24, 34, 44];
 /// Row 0 of display RAM holds icon flags, not pixels.
 pub const LCD_ROWS: usize = HEIGHT - 1;
 
+/// How dark each dot is, from 0 to 1, on an LCD that needs time to follow.
+/// Fitted to a video of the cursor blinking on a real fx-991DE X: a dot darkens by 63 % of what is
+/// left every 0.1 s, and fades steadily within 0.4 s.
+pub struct Fade(pub Vec<f32>);
+const DARKEN_MS: f32 = 100.0;
+const CLEAR_MS: f32 = 400.0;
+impl Fade {
+    pub fn new(screen: &[bool]) -> Self {
+        Fade(solid(screen))
+    }
+    pub fn step(&mut self, screen: &[bool], ms: u32) {
+        let keep = (-(ms as f32) / DARKEN_MS).exp();
+        for (v, &on) in self.0.iter_mut().zip(screen) {
+            *v = match on {
+                true if *v > 0.99 => 1.0,
+                true => 1.0 - (1.0 - *v) * keep,
+                false => (*v - ms as f32 / CLEAR_MS).max(0.0),
+            }
+        }
+    }
+}
+/// The dots of an LCD that follows at once.
+pub fn solid(screen: &[bool]) -> Vec<f32> {
+    screen.iter().map(|&on| on as u8 as f32).collect()
+}
+
 /// The LCD, `lw` pixels wide, centred on a paper-coloured block of `w` x `h` pixels.
 /// Any width works: each output pixel blends the LCD dots it covers.
-pub fn lcd(screen: &[bool], lw: usize, w: usize, h: usize) -> String {
+pub fn lcd(ink: &[f32], lw: usize, w: usize, h: usize) -> String {
     let lh = lcd_height(lw);
     let (left, top) = ((w - lw) / 2, (h - lh) / 2);
     // For each output pixel: the first dot, and its share of the pixel. The rest belongs to the next dot.
@@ -25,7 +51,7 @@ pub fn lcd(screen: &[bool], lw: usize, w: usize, h: usize) -> String {
             .collect()
     };
     let (xs, ys) = (spans(lw, WIDTH), spans(lh, LCD_ROWS));
-    let dot = |x: usize, y: usize| (x < WIDTH && y < LCD_ROWS && screen[(y + 1) * WIDTH + x]) as u8 as f32;
+    let dot = |x: usize, y: usize| if x < WIDTH && y < LCD_ROWS { ink[(y + 1) * WIDTH + x] } else { 0.0 };
     let mut rgb = PAPER.repeat(w * h);
     for (oy, &(y, fy)) in ys.iter().enumerate() {
         for (ox, &(x, fx)) in xs.iter().enumerate() {
@@ -80,6 +106,16 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fading() {
+        let mut f = Fade::new(&[false, true]);
+        f.step(&[true, false], 100);
+        assert!((f.0[0] - 0.632).abs() < 0.001 && (f.0[1] - 0.75).abs() < 0.001);
+        for _ in 0..100 {
+            f.step(&[true, false], 4)
+        }
+        assert_eq!(f.0, solid(&[true, false]));
+    }
     #[test]
     fn base64_padding() {
         assert_eq!([&b"M"[..], b"Ma", b"Man"].map(base64), ["TQ==", "TWE=", "TWFu"]);

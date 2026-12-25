@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const TICK: u64 = INSNS_PER_TICK as u64;
 /// Instructions one key may take before it counts as stuck. Ordinary keys need under 200k.
 /// A few damaged formulas take 20M and then come back.
 const LIMIT: u64 = 60_000_000;
@@ -284,7 +285,7 @@ impl Exec<'_> {
                 if let (Some(j), 0) = (&mut *j, interpret) {
                     // Ticks that only count can wait, because translated code never sees the timer.
                     let most =
-                        (200 - pos + 200 * self.m.bus.quiet_ticks()).min(next - busy).min(limit - busy);
+                        (TICK - pos + TICK * self.m.bus.quiet_ticks()).min(next - busy).min(limit - busy);
                     // A trace through the snapshot's PC goes step by step, to compare there.
                     let around = if snap.is_some() {
                         j.trace(self.m.cpu.at(), self.seen).filter(|t| t.watched).map(|t| t.len)
@@ -300,8 +301,8 @@ impl Exec<'_> {
                             interpret = 1
                         }
                         pos += n;
-                        while pos > 200 {
-                            pos -= 200;
+                        while pos > TICK {
+                            pos -= TICK;
                             ticks += 1;
                             idle = 0;
                             self.m.bus.tick()
@@ -334,7 +335,7 @@ impl Exec<'_> {
                     self.report((Kind::Slow, lr, 0));
                     return false;
                 }
-                if pos == 200 {
+                if pos == TICK {
                     break;
                 }
             }
@@ -345,7 +346,7 @@ impl Exec<'_> {
                 idle = 0
             }
             ticks += 1;
-            if ticks >= ms * 10 && (self.m.bus.wants_key() || idle >= 1000) {
+            if ticks >= ms * TICKS_PER_SEC / 1000 && (self.m.bus.wants_key() || idle >= 1000) {
                 return true;
             }
             self.m.bus.tick();
@@ -365,7 +366,7 @@ impl Exec<'_> {
             let mut ran = 0;
             interpret |= self.m.cpu.interruptible(&self.m.bus);
             if let (Some(j), false) = (&mut *j, interpret) {
-                let most = (200 - pos + 200 * self.m.bus.quiet_ticks()).min(left);
+                let most = (TICK - pos + TICK * self.m.bus.quiet_ticks()).min(left);
                 (ran, interpret) = self.translated(j, c, most);
             }
             if ran == 0 {
@@ -380,8 +381,8 @@ impl Exec<'_> {
             }
             (left, pos) = (left - ran, pos + ran);
             // The last tick only comes with the instruction after it.
-            while pos > 200 || pos == 200 && left > 0 {
-                pos -= 200;
+            while pos > TICK || pos == TICK && left > 0 {
+                pos -= TICK;
                 self.m.bus.tick()
             }
         }
@@ -1208,7 +1209,7 @@ mod tests {
                 let mut spent = 0u64;
                 while idle < 30 && spent < 400_000 {
                     let mut pos = 0;
-                    while pos < 200 && !m.bus.stopped {
+                    while pos < TICK as i32 && !m.bus.stopped {
                         let sp = m.cpu.sp;
                         m.cpu.interrupt(&mut m.bus);
                         stale |= sp != m.cpu.sp || ticked;

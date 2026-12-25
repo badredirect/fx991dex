@@ -191,6 +191,7 @@ fn final_name(f: u8, num: u32) -> Option<&'static str> {
         (b'P', _) | (b'~', 11) => "f1",
         (b'Q', _) | (b'~', 12) => "f2",
         (b'R', _) | (b'~', 13) => "f3",
+        (b'~', 17) => "f6",
         (b'~', 3) => "backspace",
         _ => return None,
     })
@@ -246,6 +247,7 @@ mod tests {
             one("\x1b[56:40;2u"),
             Event::Press { id: 56, name: "(".into(), ctrl: false, tracked: true }
         );
+        assert!(matches!(one("\x1b[17~"), Event::Press { name, .. } if name == "f6"));
         assert_eq!(one("\x1b[56;1:3u"), Event::Release { id: 56 });
         assert!(matches!(one("\x1b[A"), Event::Press { name, tracked: false, .. } if name == "up"));
         assert!(matches!(one("\x1b[99;5u"), Event::Press { ctrl: true, .. }));

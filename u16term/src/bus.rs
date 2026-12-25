@@ -119,9 +119,25 @@ impl Bus {
         let i = (a - RAM) as usize;
         self.ram[i..i + 2].copy_from_slice(&v.to_le_bytes());
     }
+    /// The keys have no diodes, so pressed keys join their lines and inputs: with three corners
+    /// of a rectangle held, the fourth key is seen too. Checked on a real unit, where holding
+    /// SHIFT, ALPHA and 8 opens the self-test like SHIFT and 7.
     fn inputs(&self) -> u8 {
-        let sel = self.reg(KEY_OUT);
-        !(0..8).filter(|i| sel >> i & 1 != 0).fold(0, |a, i| a | self.keys[i])
+        let mut lines = self.reg(KEY_OUT);
+        let mut low = 0;
+        loop {
+            let (mut l, mut i) = (lines, low);
+            for (n, &k) in self.keys.iter().enumerate() {
+                if l >> n & 1 != 0 || k & i != 0 {
+                    l |= 1 << n;
+                    i |= k
+                }
+            }
+            if (l, i) == (lines, low) {
+                return !low;
+            }
+            (lines, low) = (l, i)
+        }
     }
     pub fn read(&mut self, seg: u8, a: u16) -> u8 {
         self.load = Some((seg, a));

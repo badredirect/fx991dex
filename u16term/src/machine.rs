@@ -10,9 +10,11 @@ pub const HEIGHT: usize = 64; // row 0 holds the status icons
 /// Where the Shift and Alpha indicators are in row 0.
 pub const ICON_SHIFT: usize = 7;
 pub const ICON_ALPHA: usize = 15;
-/// Approximate; the hardware's exact clock has not been measured.
-const TICKS_PER_SEC: u32 = 10_000;
-const INSNS_PER_TICK: u32 = 200;
+/// Measured: on a real fx-991DE X the cursor blinks 1.024 times a second, once every 8000 ticks.
+pub const TICKS_PER_SEC: u32 = 8192;
+/// Measured: the sum of x from 0 to 10000 takes 17.5 s on a real fx-991DE X and 19.25 million
+/// instructions. An average, as every instruction counts the same here.
+pub const INSNS_PER_TICK: u32 = 134;
 
 pub type Row = [u64; WIDTH / 64];
 
@@ -23,6 +25,8 @@ pub struct Machine {
     /// Instructions run, and how many could have run at full speed.
     pub executed: u64,
     pub slots: u64,
+    /// Time that `run_ms` still has to run, in thousandths of a tick.
+    due: u32,
     /// See `remeasured`.
     remeasured: Option<u32>,
 }
@@ -35,7 +39,7 @@ const RETRY: [u16; 5] = [0xe104, 0xb0f6, 0xf005, 0xc802, 0xf200];
 impl Machine {
     pub fn new(rom: Vec<u8>) -> Self {
         let remeasured = find_remeasured(&rom);
-        let mut m = Machine { cpu: Cpu::default(), bus: Bus::new(rom), executed: 0, slots: 0, remeasured };
+        let mut m = Machine { cpu: Cpu::default(), bus: Bus::new(rom), executed: 0, slots: 0, due: 0, remeasured };
         m.reset();
         m
     }
@@ -48,7 +52,9 @@ impl Machine {
         self.remeasured
     }
     pub fn run_ms(&mut self, ms: u32) {
-        for _ in 0..ms * TICKS_PER_SEC / 1000 {
+        self.due += ms * TICKS_PER_SEC;
+        while self.due >= 1000 {
+            self.due -= 1000;
             for _ in 0..INSNS_PER_TICK {
                 if self.bus.stopped {
                     break;

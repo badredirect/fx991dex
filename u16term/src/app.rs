@@ -9,7 +9,7 @@ use crate::{
     term::{self, Event},
     theme::{self, Rgb, Theme},
 };
-use std::{fmt::Write, time::Instant};
+use std::{fmt::Write, time::{Duration, Instant}};
 
 /// How long a key stays down if the terminal does not report its release.
 const TAP_MS: u32 = 120;
@@ -30,14 +30,23 @@ pub struct App {
     /// What went wrong with the last paste.
     note: String,
     screen: Vec<bool>,
+    /// Set while the window shows how slowly the real LCD follows.
+    fade: Option<gfx::Fade>,
+    /// The dots last drawn, and when.
+    ink: Vec<f32>,
+    drawn: Instant,
     layout: Layout,
     dirty: bool,
     stats: stats::Stats,
     show_stats: bool,
 }
 const MOUSE: u32 = u32::MAX;
-/// How much faster than real time the calculator runs while keys are being pasted.
-const PASTE_SPEED: u32 = 4;
+/// While keys are being pasted, the calculator runs as fast as it can for this long between redraws.
+const PASTE_SLICE: Duration = Duration::from_millis(12);
+/// A fading LCD changes all the time, so it is only sent this often.
+const FADE_REDRAW: Duration = Duration::from_millis(30);
+/// How often a fading LCD looks at the display RAM.
+const FADE_MS: u32 = 4;
 impl App {
     pub fn new(m: Machine, light: bool) -> Self {
         App {
@@ -50,6 +59,9 @@ impl App {
             player: Player::default(),
             note: String::new(),
             screen: vec![],
+            fade: None,
+            ink: vec![],
+            drawn: Instant::now(),
             layout: Layout::new(true),
             dirty: true,
             stats: stats::Stats::new(),
@@ -85,7 +97,7 @@ impl App {
                 }
                 self.dirty = true;
             }
-            Event::Press { name, .. } if self.player.busy() && name != "f3" => {
+            Event::Press { name, .. } if self.player.busy() && name != "f3" && name != "f6" => {
                 // Other keys would end up in the middle of the sequence.
                 if name == "esc" {
                     self.player.cancel(&mut self.m);
@@ -106,6 +118,14 @@ impl App {
                 self.m.reset();
             }
             Event::Press { name, .. } if name == "f3" => self.show_stats = !self.show_stats,
+            Event::Press { name, .. } if name == "f6" => {
+                self.fade = match self.fade {
+                    None => Some(gfx::Fade::new(&self.m.screen())),
+                    Some(_) => None,
+                };
+                self.note = format!("Slow LCD {}", if self.fade.is_some() { "on" } else { "off" });
+                self.dirty = true;
+            }
             Event::Press { id, name, tracked, .. } => {
                 let Some(i) = KEYS.iter().position(|k| k.host == name || (k.name == "*" && name == "×"))
                 else {
@@ -161,9 +181,21 @@ impl App {
             if ms == 0 {
                 continue;
             }
-            last += std::time::Duration::from_millis(ms as u64);
+            last += Duration::from_millis(ms as u64);
             if self.player.busy() {
-                self.dirty |= self.player.run(&mut self.m, ms.min(50) * PASTE_SPEED)
+                let start = Instant::now();
+                while self.player.busy() && start.elapsed() < PASTE_SLICE {
+                    self.dirty |= self.player.run(&mut self.m, 5);
+                    self.follow(5)
+                }
+            } else if self.fade.is_some() {
+                let mut left = ms.min(50);
+                while left > 0 {
+                    let step = left.min(FADE_MS);
+                    self.m.run_ms(step);
+                    self.follow(step);
+                    left -= step
+                }
             } else {
                 self.m.run_ms(ms.min(50))
             }
@@ -181,6 +213,12 @@ impl App {
             }
             self.layout = l;
             self.draw(std::mem::take(&mut clear));
+        }
+    }
+    /// Lets a slow LCD follow the display RAM for `ms`.
+    fn follow(&mut self, ms: u32) {
+        if let Some(f) = &mut self.fade {
+            f.step(&self.m.screen(), ms)
         }
     }
     /// Block colour and text colour.
@@ -202,7 +240,10 @@ impl App {
         let s = self.m.screen();
         let changed = clear || s != self.screen;
         let sampled = self.stats.sample(&self.m) && l.stats;
-        if !(changed || self.dirty || sampled) {
+        let ink = self.fade.as_ref().map_or_else(|| gfx::solid(&s), |f| f.0.clone());
+        let redraw =
+            clear || ink != self.ink && (self.fade.is_none() || self.drawn.elapsed() >= FADE_REDRAW);
+        if !(changed || redraw || self.dirty || sampled) {
             return;
         }
         let mut o = String::from("\x1b[?2026h");
@@ -240,12 +281,14 @@ impl App {
                     w = l.width
                 )
                 .unwrap();
+            }
+            if redraw {
                 write!(
                     o,
                     "\x1b[{};{}H{}",
                     l.top + 2,
                     l.left + 1,
-                    gfx::lcd(&s, l.lcd_w, l.width * l.cw, l.lcd_h * l.ch)
+                    gfx::lcd(&ink, l.lcd_w, l.width * l.cw, l.lcd_h * l.ch)
                 )
                 .unwrap();
             }
@@ -388,7 +431,7 @@ impl App {
                         _ if self.player.busy() => {
                             format!("Pasting {}/{}  Esc stops", self.player.done(), self.player.total)
                         }
-                        n if n.is_empty() => "F3 stats  Right-click holds".into(),
+                        n if n.is_empty() => "F3 stats  F6 slow LCD  Right-click holds".into(),
                         n => n.clone(),
                     },
                     |f| format!("CPU fault at {:05x}. F1 resets", f.0),
@@ -409,5 +452,9 @@ impl App {
         term::write(&(o + "\x1b[?2026l"));
         self.dirty = false;
         self.screen = s;
+        if redraw {
+            self.ink = ink;
+            self.drawn = Instant::now()
+        }
     }
 }
