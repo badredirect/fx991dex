@@ -6,3 +6,4 @@ terminal, with a built-in fuzzer. It runs both the ROM read from a real calculat
 Roms at [`rom/`](rom/).
 
 Not affiliated with Casio.
+Heavily assisted by Claude Opus 5.6/4.8 and DeepSeek V4.1 Flash
